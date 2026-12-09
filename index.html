@@ -447,8 +447,8 @@
     <!-- ===================================================================== -->
     <script>
         // Configura estos dos valores si deseas fijarlos directamente en el código
-        const CONFIG_SHEET_URL = '';      // Ej: 'https://docs.google.com/spreadsheets/d/1ABC.../edit#gid=0'
-        const CONFIG_WHATSAPP_NUMBER = '';  // Ej: '593991234567'
+        const CONFIG_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1AnWUmGOyNDQqMnxIw4cr9pe49ZCTXbCJKtXNEdTP-N8/edit?usp=sharing';
+        const CONFIG_WHATSAPP_NUMBER = '593987316981';
 
         let catalogItems = [];
         let visibleItems = [];
@@ -612,52 +612,83 @@
                 normalized === 'unica:1' ||
                 normalized === 'única:1'
             ) {
-                return {
-                    isOneSize: true,
-                    options: [{ label: 'Talla Única', available: true }]
-                };
-            }
+        function parseRowsToItems(rows) {
+            const parsedItems = [];
 
-            const parts = clean.split(',').map(p => p.trim()).filter(Boolean);
-            const options = parts.map(part => {
-                // Formato "Talla:cantidad", ej: "S:0" o "M:3"
-                const colonMatch = part.match(/^([^:]+):([0-9]+)$/);
-                if (colonMatch) {
-                    const qty = parseInt(colonMatch[2], 10);
-                    return {
-                        label: colonMatch[1].trim(),
-                        available: !isNaN(qty) && qty > 0
-                    };
+            rows.forEach((row, index) => {
+                const cells = row.c || [];
+                const getCell = (i) => (cells[i] && cells[i].v !== null && cells[i].v !== undefined) ? String(cells[i].v).trim() : '';
+
+                const code = getCell(0);
+                const title = getCell(1);
+
+                if (index === 0 && (code.toLowerCase() === 'codigo' || code.toLowerCase() === 'código' || title.toLowerCase() === 'nombre')) {
+                    return;
                 }
+                if (!code && !title) return;
 
-                // Formato "Talla (sin stock)" o "Talla - agotado"
-                const outMatch = part.match(/^(.+?)\s*[\(\[-]\s*(sin\s*stock|agotad[oa]|no\s*disponible|0)\s*[\)\]]?$/i);
-                if (outMatch) {
-                    return {
-                        label: outMatch[1].trim(),
-                        available: false
-                    };
-                }
+                const category = getCell(2) || 'General';
+                const price = parseFloat(getCell(3).replace(/[^0-9.]/g, '')) || 0;
+                const sizesStr = getCell(4) || 'S, M, L';
+                const stockVal = parseInt(getCell(5).replace(/[^0-9-]/g, ''), 10);
+                const photo = getCell(6);
+                const desc = getCell(7);
+                const sizeSpec = parseSizesSpec(sizesStr);
 
-                return {
-                    label: part,
-                    available: true
-                };
+                parsedItems.push({
+                    codigo: code || `LRM-${index + 1}`,
+                    nombre: title || 'Prenda Loreroom',
+                    categoria: category,
+                    precio: price,
+                    isOneSize: sizeSpec.isOneSize,
+                    sizeOptions: sizeSpec.options,
+                    tallas: sizeSpec.options.map(o => o.label),
+                    stock: isNaN(stockVal) ? 1 : Math.max(0, stockVal),
+                    foto: resolvePhotoUrl(photo),
+                    descripcion: desc || 'Prenda seleccionada de nuestra colección Loreroom.'
+                });
             });
 
-            const isSingleUnique = options.length === 1 && /unica|única/i.test(options[0].label);
-
-            return {
-                isOneSize: isSingleUnique,
-                options: options.length > 0 ? options : [{ label: 'Talla Única', available: true }]
-            };
+            return parsedItems;
         }
 
-        function getAvailableSizesSummary(item) {
-            if (item.isOneSize) return 'Talla Única';
-            const avail = (item.sizeOptions || []).filter(o => o.available).map(o => o.label);
-            if (avail.length === 0) return 'Sin tallas disp.';
-            return avail.join(' · ');
+        function splitCsvLine(line) {
+            const fields = [];
+            let current = '';
+            let inQuotes = false;
+
+            for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (ch === '"') {
+                    if (inQuotes && line[i + 1] === '"') {
+                        current += '"';
+                        i++;
+                    } else {
+                        inQuotes = !inQuotes;
+                    }
+                } else if (ch === ',' && !inQuotes) {
+                    fields.push(current);
+                    current = '';
+                } else {
+                    current += ch;
+                }
+            }
+            fields.push(current);
+            return fields;
+        }
+
+        async function fetchSheetCsvFallback(sheetId, gid) {
+            const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}&_t=${Date.now()}`;
+            const response = await fetch(csvUrl, { cache: 'no-store' });
+            if (!response.ok) {
+                throw new Error('No se pudo leer la hoja en formato CSV. Revisa que esté compartida como "Cualquier persona con el enlace".');
+            }
+            const text = await response.text();
+            const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+            const rows = lines.map(line => ({
+                c: splitCsvLine(line).map(v => ({ v }))
+            }));
+            return parseRowsToItems(rows);
         }
 
         function fetchSheetJsonp(sheetId, gid) {
@@ -668,7 +699,7 @@
                 const timeout = setTimeout(() => {
                     cleanup();
                     reject(new Error('No se pudo conectar con Google Sheets a tiempo.'));
-                }, 9000);
+                }, 8000);
 
                 function cleanup() {
                     clearTimeout(timeout);
@@ -682,45 +713,7 @@
                         reject(new Error('Revisa que tu Google Sheet esté compartido como "Cualquier persona con el enlace".'));
                         return;
                     }
-
-                    const rows = res.table.rows || [];
-                    const parsedItems = [];
-
-                    rows.forEach((row, index) => {
-                        const cells = row.c || [];
-                        const getCell = (i) => (cells[i] && cells[i].v !== null && cells[i].v !== undefined) ? String(cells[i].v).trim() : '';
-
-                        const code = getCell(0);
-                        const title = getCell(1);
-
-                        if (index === 0 && (code.toLowerCase() === 'codigo' || code.toLowerCase() === 'código' || title.toLowerCase() === 'nombre')) {
-                            return;
-                        }
-                        if (!code && !title) return;
-
-                        const category = getCell(2) || 'General';
-                        const price = parseFloat(getCell(3).replace(/[^0-9.]/g, '')) || 0;
-                        const sizesStr = getCell(4) || 'S, M, L';
-                        const stockVal = parseInt(getCell(5).replace(/[^0-9-]/g, ''), 10);
-                        const photo = getCell(6);
-                        const desc = getCell(7);
-                        const sizeSpec = parseSizesSpec(sizesStr);
-
-                        parsedItems.push({
-                            codigo: code || `LRM-${index + 1}`,
-                            nombre: title || 'Prenda Loreroom',
-                            categoria: category,
-                            precio: price,
-                            isOneSize: sizeSpec.isOneSize,
-                            sizeOptions: sizeSpec.options,
-                            tallas: sizeSpec.options.map(o => o.label),
-                            stock: isNaN(stockVal) ? 1 : Math.max(0, stockVal),
-                            foto: resolvePhotoUrl(photo),
-                            descripcion: desc || 'Prenda seleccionada de nuestra colección Loreroom.'
-                        });
-                    });
-
-                    resolve(parsedItems);
+                    resolve(parseRowsToItems(res.table.rows || []));
                 };
 
                 script.onerror = function () {
@@ -755,7 +748,14 @@
             }
 
             try {
-                catalogItems = await fetchSheetJsonp(info.id, info.gid);
+                let items = [];
+                try {
+                    items = await fetchSheetJsonp(info.id, info.gid);
+                } catch (jsonpErr) {
+                    items = await fetchSheetCsvFallback(info.id, info.gid);
+                }
+
+                catalogItems = items;
                 if (setupStatus) setupStatus.textContent = `Conectado (${catalogItems.length} prendas)`;
                 buildCategoryTabs();
                 applyFilters();
