@@ -612,6 +612,40 @@
                 normalized === 'unica:1' ||
                 normalized === 'única:1'
             ) {
+                return {
+                    isOneSize: true,
+                    options: [{ label: 'Talla Única', available: true }]
+                };
+            }
+
+            const parts = clean.split(',').map(p => p.trim()).filter(Boolean);
+            const options = parts.map(part => {
+                // Soporta formatos como "S:0", "S=0", "M:3", "L (sin stock)", "XL (agotado)"
+                const colonMatch = part.match(/^([^:=]+)[:=]\s*([0-9]+)$/);
+                if (colonMatch) {
+                    const label = colonMatch[1].trim();
+                    const qty = parseInt(colonMatch[2], 10);
+                    return { label, available: qty > 0 };
+                }
+
+                const outOfStockHint = /\b(sin\s*stock|agotad[oa]|no\s*disponible|0)\b/i.test(part);
+                const cleanedLabel = part.replace(/\(([^)]*)\)/g, '').replace(/\b(sin\s*stock|agotad[oa]|no\s*disponible)\b/gi, '').trim() || part;
+                return { label: cleanedLabel, available: !outOfStockHint };
+            });
+
+            return {
+                isOneSize: false,
+                options: options.length > 0 ? options : [{ label: 'Talla Única', available: true }]
+            };
+        }
+
+        function getAvailableSizesSummary(item) {
+            if (item.isOneSize) return 'Talla Única';
+            const avail = (item.sizeOptions || []).filter(o => o.available).map(o => o.label);
+            if (avail.length === 0) return 'Sin tallas';
+            return `Tallas: ${avail.join(' · ')}`;
+        }
+
         function parseRowsToItems(rows) {
             const parsedItems = [];
 
